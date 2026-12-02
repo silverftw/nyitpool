@@ -1119,6 +1119,7 @@
           <details class="card changelog">
             <summary>✨ What's new</summary>
               <div style="display:flex;flex-direction:column;gap:7px;margin-top:10px">
+                <div class="cl-item"><span class="chip">PR78</span><span>Admins can reset a player's login PIN from the Users tab — no more fixing forgotten PINs by hand; the reset is logged and takes effect at the player's next sign-in</span></div>
                 <div class="cl-item"><span class="chip">PR77</span><span>The app is now Bear Break — new bear 8-ball logo on the home screen, same app underneath</span></div>
                 <div class="cl-item"><span class="chip">PR75</span><span>Log a match with one form — no format picker: fill 1 or 2 names per team and the format (1v1, 1v2, 2v1, 2v2) follows automatically; 1v2 is new</span></div>
                 <div class="cl-item"><span class="chip">PR73</span><span>When the app can't reach the server the queue banner now says so instead of pretending the queue is open</span></div>
@@ -1266,6 +1267,16 @@
             title="Rebuilds everyone's Glicko rating and W–L record from the full match history — use after bulk history fixes.">↺ Recalculate all ratings</button>
           <span id="recalc-msg" class="fine"></span>
         </div>
+
+        <div class="sec-h">Reset a player's PIN</div>
+        <p class="fine" style="margin:-6px 0 0">Forgot-PIN fix: set a new login PIN for one player. Their current sign-in stays valid — the new PIN applies at the next sign-in.</p>
+        <div class="aslot" style="margin:8px 0">
+          <span class="lb">Who</span>
+          <input id="adm-pin-user" maxlength="20" placeholder="search player…" autocomplete="off">
+          <input id="adm-pin-new" class="pin-in" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" placeholder="New PIN" autocomplete="off">
+          <button id="adm-pin-reset" class="btn tiny" type="button" title="Set this player's login PIN">Reset PIN</button>
+        </div>
+        <div id="adm-pin-msg" class="fine" role="status"></div>
 
         <div class="sec-h">Skip ban list</div>
         <p class="fine" style="margin:-6px 0 0">Players banned from voting to skip parties. Registered accounts only — guests have no identity to ban. Add/remove takes effect instantly.</p>
@@ -3313,6 +3324,33 @@ const Hub = (() => {
       } catch (ex) { alert(ex.message); }
     });
     mkPicker(banInput);
+
+    /* reset a player's login PIN (T32): the self-service version of the raw-D1
+       fix. Sessions are stateless, so this never kicks a live sign-in — it
+       only sets what the next login requires. 404 surfaces as "no such user". */
+    const pinUser = $('#adm-pin-user');
+    const pinNew = $('#adm-pin-new');
+    $('#adm-pin-reset').addEventListener('click', async () => {
+      const msg = $('#adm-pin-msg');
+      msg.textContent = '';
+      const uname = pinUser.value.trim().toLowerCase();
+      if (!pinUser.dataset.uid || !uname) return alert('Pick a registered player from the search first.');
+      const pin = pinNew.value;
+      if (!/^\d{4,6}$/.test(pin)) return alert('New PIN must be 4-6 digits.');
+      const ok = await ask({
+        title: 'Reset @' + uname + "'s PIN?",
+        body: "Set @" + uname + "'s PIN to the entered value? They will need to sign in again with it.",
+        confirmLabel: 'Reset PIN',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api('/admin/users/' + encodeURIComponent(uname) + '/reset-pin', { method: 'POST', body: { pin } });
+        pinUser.value = ''; delete pinUser.dataset.uid; pinNew.value = '';
+        msg.textContent = '✓ PIN reset for @' + uname;
+      } catch (ex) { msg.textContent = ex.message; }
+    });
+    mkPicker(pinUser);
 
     $$('#adm-tabs button').forEach(b =>
       b.addEventListener('click', () => showAdmTab(b.dataset.t)));
