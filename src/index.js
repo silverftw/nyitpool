@@ -1675,6 +1675,29 @@ async function handleApi(request, env, url) {
     return json({ ok: true });
   }
 
+  /* ---------- admin: reset a player's login PIN (T32) ----------
+     The self-service version of fixing a forgotten PIN by hand in D1.
+     Same rules as register (4-6 digits, fresh salt, shared pbkdf2 helper).
+     Sessions are stateless 30d tokens, so a reset does NOT kick an existing
+     sign-in — it only enables the next login. The audit row is non-negotiable:
+     this is a credential change made by someone other than the account owner. */
+  m = pathname.match(/^\/api\/admin\/users\/([a-z0-9_]{3,20})\/reset-pin$/);
+  if (m && method === 'POST') {
+    const admin = await requireAdmin(request, env);
+    const body = await request.json().catch(() => null);
+    const pin = String(body?.pin || '');
+    if (!/^\d{4,6}$/.test(pin)) return bad('pin must be 4-6 digits');
+    const target = await env.DB.prepare('SELECT id, username FROM users WHERE username = ?')
+      .bind(m[1].toLowerCase()).first();
+    if (!target) return bad('no such user', 404);
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)).buffer);
+    const hash = await pbkdf2(pin, salt);
+    await env.DB.prepare('UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ?')
+      .bind(hash, salt, target.id).run();
+    await audit(env.DB, 'admin_pin_reset', admin.id, 'user=' + target.id + ' @' + target.username);
+    return json({ ok: true, username: target.username });
+  }
+
   if (pathname === '/api/notifications' && method === 'GET') {
     const user = await requireUser(request, env);
     // the 5s poll only needs ids + status (badge counts, unlock state) — full
